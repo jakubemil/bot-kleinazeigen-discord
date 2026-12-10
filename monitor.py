@@ -68,15 +68,15 @@ def fetch_ads() -> list[dict]:
             if img_url:
                 img_url = urljoin("https://www.kleinanzeigen.de", img_url)
 
-        ads.append(
-            {
-                "id": str(ad_id),
-                "title": title,
-                "url": full_url,
-                "image_url": img_url,
-                "price": price,
-            }
-        )
+        ads.append({
+    "id": f"kl_{ad_id}",
+    "source": "Kleinanzeigen",
+    "color": 0x86B817,  
+    "title": title,
+    "price": price,
+    "url": full_url,
+    "image_url": img_url,
+})
 
     return ads
 
@@ -87,20 +87,23 @@ def send_discord_alert(ad: dict) -> None:
         return
 
     embed = {
-        "title": ad["title"][:250],
-        "url": ad["url"],
-        "color": 5763719,
-        "description": "Pojawiło się nowe ogłoszenie pasujące do filtrów!",
-        "fields": [{"name": "Cena", "value": ad["price"], "inline": True}]
+    "title": ad["title"],
+    "url": ad["url"],
+    "color": ad.get("color", 0x5865F2),
+    "fields": [
+        {"name": "Cena", "value": ad["price"], "inline": True},
+        {"name": "Źródło", "value": ad.get("source", "Nieznane"), "inline": True},
+    ],
     }
-
     if ad.get("image_url"):
         embed["image"] = {"url": ad["image_url"]}
 
     payload = {
-        "username": "Auto Radar",
+        "username": f"Radar • {ad.get('source', 'Oferty')}",
         "embeds": [embed],
-    }
+}
+
+
 
     resp = requests.post(WEBHOOK_URL, json=payload, timeout=10)
     if resp.status_code == 204:
