@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
-SEARCH_URL = "https://www.kleinanzeigen.de/s-autos/dodge/sortierung:neuste/c216+autos.marke_s:dodge"
+SEARCH_URL = os.getenv("SEARCH_URL_klein")
 SEEN_FILE = "seen_ids.json"
 CHECK_INTERVAL_SECONDS = 30 
 
