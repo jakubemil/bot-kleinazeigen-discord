@@ -10,6 +10,7 @@ from scrapers.olx import fetch_olx_ads
 from scrapers.otomoto import fetch_otomoto_ads
 from scrapers.autoplac import fetch_autoplac_ads
 from scrapers.willhaben import fetch_willhaben_ads
+from scrapers.autoscout import fetch_autoscout_ads
 
 load_dotenv()
 
@@ -19,6 +20,7 @@ SEARCH_URL_OLX = os.getenv("SEARCH_URL_olx")
 SEARCH_URL_OTOMOTO = os.getenv("SEARCH_URL_otomoto")
 SEARCH_URL_AUTOPLAC = os.getenv("SEARCH_URL_autoplac")
 SEARCH_URL_WILLHABEN = os.getenv("SEARCH_URL_willhaben")
+SEARCH_URL_AUTOSCOUT = os.getenv("SEARCH_URL_autoscout")
 
 SEEN_FILE = "seen_ids.json"
 CHECK_INTERVAL_SECONDS = 30
@@ -43,6 +45,7 @@ def collect_all_ads() -> list[dict]:
         ("Otomoto", fetch_otomoto_ads, SEARCH_URL_OTOMOTO),
         ("Autoplac", fetch_autoplac_ads, SEARCH_URL_AUTOPLAC),
         ("Willhaben", fetch_willhaben_ads, SEARCH_URL_WILLHABEN),
+        ("AutoScout24", fetch_autoscout_ads, SEARCH_URL_AUTOSCOUT),
     ]
     all_ads = []
 
