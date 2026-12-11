@@ -4,14 +4,17 @@ import time
 import requests
 from dotenv import load_dotenv
 
+
 from scrapers.kleinanzeigen import fetch_kleinanzeigen_ads
 from scrapers.olx import fetch_olx_ads
+from scrapers.otomoto import fetch_otomoto_ads
 
 load_dotenv()
 
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
 SEARCH_URL_KLEIN = os.getenv("SEARCH_URL_klein")
 SEARCH_URL_OLX = os.getenv("SEARCH_URL_olx")
+SEARCH_URL_OTOMOTO = os.getenv("SEARCH_URL_otomoto")
 
 SEEN_FILE = "seen_ids.json"
 CHECK_INTERVAL_SECONDS = 30
@@ -33,6 +36,7 @@ def collect_all_ads() -> list[dict]:
     sources = [
         ("Kleinanzeigen", fetch_kleinanzeigen_ads, SEARCH_URL_KLEIN),
         ("OLX", fetch_olx_ads, SEARCH_URL_OLX),
+        ("Otomoto", fetch_otomoto_ads, SEARCH_URL_OTOMOTO),
     ]
     all_ads = []
 
