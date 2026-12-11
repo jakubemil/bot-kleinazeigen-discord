@@ -1,25 +1,20 @@
 import json
 import os
 import time
-from urllib.parse import urljoin
 import requests
-from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+
+from scrapers.kleinanzeigen import fetch_kleinanzeigen_ads
+from scrapers.olx import fetch_olx_ads
 
 load_dotenv()
 
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
-SEARCH_URL = os.getenv("SEARCH_URL_klein")
-SEEN_FILE = "seen_ids.json"
-CHECK_INTERVAL_SECONDS = 30 
+SEARCH_URL_KLEIN = os.getenv("SEARCH_URL_klein")
+SEARCH_URL_OLX = os.getenv("SEARCH_URL_olx")
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    )
-}
+SEEN_FILE = "seen_ids.json"
+CHECK_INTERVAL_SECONDS = 30
 
 
 def load_seen_ids() -> set[str]:
@@ -34,66 +29,39 @@ def save_seen_ids(seen_ids: set[str]) -> None:
         json.dump(sorted(seen_ids), f, indent=2)
 
 
-def fetch_ads() -> list[dict]:
-    resp = requests.get(SEARCH_URL, headers=HEADERS, timeout=15)
-    resp.raise_for_status()
+def collect_all_ads() -> list[dict]:
+    sources = [
+        ("Kleinanzeigen", fetch_kleinanzeigen_ads, SEARCH_URL_KLEIN),
+        ("OLX", fetch_olx_ads, SEARCH_URL_OLX),
+    ]
+    all_ads = []
 
-    soup = BeautifulSoup(resp.text, "html.parser")
-    ads = []
-
-    for card in soup.select("article"):
-        link_tag = card.select_one("a[href]")
-        if not link_tag:
+    for name, fetch_fn, url in sources:
+        if not url:
             continue
-        euro_el = next((el for el in card.select("p, span") if "€" in el.get_text()), None)
-        price = " ".join(euro_el.get_text(" ", strip=True).split()) if euro_el else "Brak ceny"
-                
-                
+        try:
+            ads = fetch_fn(url)
+            print(f"[{name}] Pobrano: {len(ads)}")
+            all_ads.extend(ads)
+        except Exception as e:
+            print(f"[{name}] Błąd pobierania: {e}")
 
-        href = link_tag.get("href", "")
-        full_url = urljoin("https://www.kleinanzeigen.de", href)
-
-        ad_id = card.get("data-adid") or full_url.rstrip("/").split("/")[-1]
-        if not ad_id:
-            continue
-
-        title_tag = card.select_one("h2, h3") or link_tag
-
-        title = title_tag.get_text(" ", strip=True) or "Nowe ogłoszenie"
-
-        img_tag = card.select_one("img")
-        img_url = None
-        if img_tag:
-            img_url = img_tag.get("data-src") or img_tag.get("src")
-            if img_url:
-                img_url = urljoin("https://www.kleinanzeigen.de", img_url)
-
-        ads.append({
-    "id": f"kl_{ad_id}",
-    "source": "Kleinanzeigen",
-    "color": 0x86B817,  
-    "title": title,
-    "price": price,
-    "url": full_url,
-    "image_url": img_url,
-})
-
-    return ads
+    return all_ads
 
 
-def send_discord_alert(ad: dict) -> None:
+def send_discord_alert(ad: dict) -> bool:
     if not WEBHOOK_URL:
         print("Brak DISCORD_WEBHOOK_URL w pliku .env!")
-        return
+        return False
 
     embed = {
-    "title": ad["title"],
-    "url": ad["url"],
-    "color": ad.get("color", 0x5865F2),
-    "fields": [
-        {"name": "Cena", "value": ad["price"], "inline": True},
-        {"name": "Źródło", "value": ad.get("source", "Nieznane"), "inline": True},
-    ],
+        "title": ad["title"],
+        "url": ad["url"],
+        "color": ad.get("color", 0x5865F2),
+        "fields": [
+            {"name": "Cena", "value": ad["price"], "inline": True},
+            {"name": "Źródło", "value": ad.get("source", "Nieznane"), "inline": True},
+        ],
     }
     if ad.get("image_url"):
         embed["image"] = {"url": ad["image_url"]}
@@ -101,15 +69,22 @@ def send_discord_alert(ad: dict) -> None:
     payload = {
         "username": f"Radar • {ad.get('source', 'Oferty')}",
         "embeds": [embed],
-}
+    }
 
+    while True:
+        resp = requests.post(WEBHOOK_URL, json=payload, timeout=10)
+        if resp.status_code in (200, 204):
+            print(f"Wysłano na Discorda: [{ad['source']}] {ad['title']}")
+            time.sleep(2.2)  # bezpieczny odstęp, żeby nie dostać 429
+            return True
+        if resp.status_code == 429:
+            retry_after = resp.json().get("retry_after", 2)
+            print(f"Limit Discorda (429) — czekam {retry_after}s...")
+            time.sleep(float(retry_after) + 0.5)
+            continue
 
-
-    resp = requests.post(WEBHOOK_URL, json=payload, timeout=10)
-    if resp.status_code == 204:
-        print(f"Wysłano na Discorda: {ad['title']}")
-    else:
         print(f"Błąd Discorda ({resp.status_code}): {resp.text}")
+        return False
 
 
 def main() -> None:
@@ -117,20 +92,14 @@ def main() -> None:
     print(f"Start monitora. Wczytano {len(seen_ids)} wcześniejszych ID.")
 
     while True:
-        try:
-            ads = fetch_ads()
-            new_ads = [ad for ad in ads if ad["id"] not in seen_ids]
-            print(f"Znaleziono {len(ads)} ofert, z tego nowych: {len(new_ads)}")
+        ads = collect_all_ads()
+        new_ads = [ad for ad in ads if ad["id"] not in seen_ids]
+        print(f"Łącznie znaleziono {len(ads)} ofert, nowych: {len(new_ads)}")
 
-            for ad in new_ads:
-                send_discord_alert(ad)
+        for ad in new_ads:
+            if send_discord_alert(ad):
                 seen_ids.add(ad["id"])
-
-            if new_ads:
-                save_seen_ids(seen_ids)
-
-        except Exception as e:
-            print("Wystąpił błąd podczas sprawdzania:", e)
+                save_seen_ids(seen_ids)  # zapisuj na bieżąco po każdej wysyłce
 
         print(f"Czekam {CHECK_INTERVAL_SECONDS} s do kolejnego sprawdzenia...")
         time.sleep(CHECK_INTERVAL_SECONDS)
