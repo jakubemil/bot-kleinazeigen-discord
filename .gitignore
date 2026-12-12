@@ -4,3 +4,10 @@ __pycache__/
 *.pyc
 auto.py
 test_pobierz.py
+
+.env
+seen_ids.json
+bot.log
+__pycache__/
+*.pyc
+venv/
