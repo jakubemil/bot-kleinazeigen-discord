@@ -1,4 +1,5 @@
 import json
+import random
 import os
 import time
 import requests
@@ -15,15 +16,44 @@ from scrapers.autoscout import fetch_autoscout_ads
 load_dotenv()
 
 WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
-SEARCH_URL_KLEIN = os.getenv("SEARCH_URL_klein")
-SEARCH_URL_OLX = os.getenv("SEARCH_URL_olx")
-SEARCH_URL_OTOMOTO = os.getenv("SEARCH_URL_otomoto")
-SEARCH_URL_AUTOPLAC = os.getenv("SEARCH_URL_autoplac")
-SEARCH_URL_WILLHABEN = os.getenv("SEARCH_URL_willhaben")
-SEARCH_URL_AUTOSCOUT = os.getenv("SEARCH_URL_autoscout")
+WEBHOOK_URL_2 = os.getenv("DISCORD_WEBHOOK_URL_2") or WEBHOOK_URL
+
+
+
+
+PROFILES = [
+    {
+        "name": "Auto 1",
+        "webhook": WEBHOOK_URL,
+        "sources": [
+            ("Kleinanzeigen", fetch_kleinanzeigen_ads, os.getenv("SEARCH_URL_klein")),
+            ("OLX", fetch_olx_ads, os.getenv("SEARCH_URL_olx")),
+            ("Otomoto", fetch_otomoto_ads, os.getenv("SEARCH_URL_otomoto")),
+            ("Autoplac", fetch_autoplac_ads, os.getenv("SEARCH_URL_autoplac")),
+            ("Willhaben", fetch_willhaben_ads, os.getenv("SEARCH_URL_willhaben")),
+            ("AutoScout24", fetch_autoscout_ads, os.getenv("SEARCH_URL_autoscout")),
+        ],
+    },
+    {
+        "name": "Auto 2",
+        "webhook": WEBHOOK_URL_2,
+        "sources": [
+            ("Kleinanzeigen", fetch_kleinanzeigen_ads, os.getenv("SEARCH_URL_klein2")),
+            ("OLX", fetch_olx_ads, os.getenv("SEARCH_URL_olx2")),
+            ("Otomoto", fetch_otomoto_ads, os.getenv("SEARCH_URL_otomoto2")),
+            ("Autoplac", fetch_autoplac_ads, os.getenv("SEARCH_URL_autoplac2")),
+            ("Willhaben", fetch_willhaben_ads, os.getenv("SEARCH_URL_willhaben2")),
+            ("AutoScout24", fetch_autoscout_ads, os.getenv("SEARCH_URL_autoscout2")),
+        ],
+    },
+]
+
+
+
+
 
 SEEN_FILE = "seen_ids.json"
-CHECK_INTERVAL_SECONDS = 30
+CHECK_INTERVAL_SECONDS = 300
 
 
 def load_seen_ids() -> set[str]:
@@ -39,32 +69,39 @@ def save_seen_ids(seen_ids: set[str]) -> None:
 
 
 def collect_all_ads() -> list[dict]:
-    sources = [
-        ("Kleinanzeigen", fetch_kleinanzeigen_ads, SEARCH_URL_KLEIN),
-        ("OLX", fetch_olx_ads, SEARCH_URL_OLX),
-        ("Otomoto", fetch_otomoto_ads, SEARCH_URL_OTOMOTO),
-        ("Autoplac", fetch_autoplac_ads, SEARCH_URL_AUTOPLAC),
-        ("Willhaben", fetch_willhaben_ads, SEARCH_URL_WILLHABEN),
-        ("AutoScout24", fetch_autoscout_ads, SEARCH_URL_AUTOSCOUT),
-    ]
     all_ads = []
 
-    for name, fetch_fn, url in sources:
-        if not url:
-            continue
-        try:
-            ads = fetch_fn(url)
-            print(f"[{name}] Pobrano: {len(ads)}")
-            all_ads.extend(ads)
-        except Exception as e:
-            print(f"[{name}] Błąd pobierania: {e}")
+    for profile in PROFILES:
+        webhook = profile["webhook"]
+        profile_name = profile["name"]
+
+        for name, fetch_fn, url in profile["sources"]:
+            if not url:
+                continue
+            try:
+                ads = fetch_fn(url)
+                print(f"[{profile_name} | {name}] Pobrano: {len(ads)}")
+                for ad in ads:
+                    ad_copy = dict(ad)
+                    ad_copy["webhook_url"] = webhook
+                    ad_copy["seen_key"] = (
+                        f"{profile_name}:{ad_copy['id']}"
+                        if webhook != WEBHOOK_URL
+                        else ad_copy["id"]
+                    )
+                    all_ads.append(ad_copy)
+            except Exception as e:
+                print(f"[{profile_name} | {name}] Błąd pobierania: {e}")
+
+            time.sleep(random.uniform(2.5, 5.0))
 
     return all_ads
 
 
 def send_discord_alert(ad: dict) -> bool:
-    if not WEBHOOK_URL:
-        print("Brak DISCORD_WEBHOOK_URL w pliku .env!")
+    target_webhook = ad.get("webhook_url") or WEBHOOK_URL
+    if not target_webhook:
+        print("Brak URL webhooka Discorda w pliku .env!")
         return False
 
     embed = {
@@ -85,7 +122,7 @@ def send_discord_alert(ad: dict) -> bool:
     }
 
     while True:
-        resp = requests.post(WEBHOOK_URL, json=payload, timeout=10)
+        resp = requests.post(target_webhook, json=payload, timeout=10)
         if resp.status_code in (200, 204):
             print(f"Wysłano na Discorda: [{ad['source']}] {ad['title']}")
             time.sleep(2.2)  # bezpieczny odstęp, żeby nie dostać 429
@@ -106,12 +143,16 @@ def main() -> None:
 
     while True:
         ads = collect_all_ads()
-        new_ads = [ad for ad in ads if ad["id"] not in seen_ids]
+        new_ads = [
+            ad for ad in ads
+            if ad.get("seen_key", ad["id"]) not in seen_ids
+        ]
         print(f"Łącznie znaleziono {len(ads)} ofert, nowych: {len(new_ads)}")
 
         for ad in new_ads:
+            seen_key = ad.get("seen_key", ad["id"])
             if send_discord_alert(ad):
-                seen_ids.add(ad["id"])
+                seen_ids.add(seen_key)
                 save_seen_ids(seen_ids)  # zapisuj na bieżąco po każdej wysyłce
 
         print(f"Czekam {CHECK_INTERVAL_SECONDS} s do kolejnego sprawdzenia...")
